@@ -918,13 +918,26 @@
   // Where an answer was given, as rig recorded it. An answer from the window
   // says nothing extra; one given in the rig's pane or relayed by another
   // rig says so, since that's the answer this page didn't see happen.
+  // The answer that stands for an ask, by rig's rule: the latest one rig
+  // recorded as settling it, else the earliest delivered (answers from before
+  // rig settled them). With neither, the newest held one, so an answer still
+  // in the tray shows as given. A refused answer is never the decision.
+  function standing(list) {
+    const settled = list.filter((c) => c.settled);
+    if (settled.length) return settled[settled.length - 1];
+    const delivered = list.find((c) => c.state !== 'held' && c.state !== 'failed');
+    if (delivered) return delivered;
+    return list.filter((c) => c.state === 'held').pop();
+  }
+
   function viaWords(c) {
     const at = c.at ? new Date(c.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
     const when = at ? ' at ' + at : '';
-    if (c.via === 'pane') return 'in the pane' + when;
-    if (c.via === 'relay') return 'relayed by ' + (c.from || 'another rig') + when;
-    if (c.via === 'cos-page') return 'from the chief of staff page' + when;
-    return '';
+    const changed = c.supersedes ? ', changing an earlier answer' : '';
+    if (c.via === 'pane') return 'in the pane' + when + changed;
+    if (c.via === 'relay') return 'relayed by ' + (c.from || 'another rig') + when + changed;
+    if (c.via === 'cos-page') return 'from the chief of staff page' + when + changed;
+    return changed ? 'changing an earlier answer' + when : '';
   }
 
   function decorate() {
@@ -933,7 +946,7 @@
     const answered = new Map();
     for (const c of comments) {
       const a = c.anchor;
-      if (a.kind === 'ask') { answered.set(a.section, c); continue; }
+      if (a.kind === 'ask') { answered.set(a.section, [...(answered.get(a.section) || []), c]); continue; }
       if (a.kind === 'diff' && a.start) {
         const section = content.querySelector(`section.repo[data-repo="${CSS.escape(a.repo)}"]`);
         const file = section && [...section.querySelectorAll('details.file')].find((d) => d.dataset.path === a.path);
@@ -974,9 +987,9 @@
         }
       }
     }
-    const answerOf = (card) => card.dataset.rig
-      ? (peerComments[card.dataset.rig] || []).filter((c) => answers(c, card)).pop()
-      : answered.get(askSection(card));
+    const answerOf = (card) => standing(card.dataset.rig
+      ? (peerComments[card.dataset.rig] || []).filter((c) => answers(c, card))
+      : answered.get(askSection(card)) || []);
     for (const card of content.querySelectorAll('.ask')) {
       const c = answerOf(card);
       const slot = card.querySelector('.ask-answer');

@@ -118,11 +118,17 @@ section's text.
 Paul may answer an ask in your pane instead of the window. Record it before
 acting on it: `rig answer ID "<his words>"`. The ask then shows as decided
 on every page, marked as answered in the pane, and you don't ack it, since
-you're the one acting. The first answer settles an ask wherever it's given:
-if he already answered in the window, or another rig relayed his answer,
-`rig answer` refuses and says what settled it. Go with that answer, and tell
-him if the two differ. `recto asks` lists a rig's asks as JSON, which is
-what rig reads to find the one you named.
+you're the one acting. The first answer settles an ask wherever it's given,
+and the same answer again is refused. A different later answer is him
+changing his mind: `rig answer` prints the answer it replaced, and a window
+answer arrives marked PAUL CHANGED HIS ANSWER. Either way, stop acting on
+the old one and tell him what you'd already done. To drop an ask he hasn't
+answered, run `rig gates --withdraw ID` before deleting it, or the board
+shows it as dropped unanswered, which is what a missed pane answer looks
+like. `recto asks` lists a rig's asks as JSON, which is
+what rig reads to find the one you named, and what puts your open asks on
+the board (`rig ls`, `rig gates`, and Rex's session picker) as waiting on
+Paul. A question asked only in prose doesn't show there.
 
 When what needs him is an action rather than a decision (click Install on
 the Mac, try the dev window, review the next stacked PR), write a `do ID`

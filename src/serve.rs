@@ -3105,6 +3105,15 @@ pub(crate) struct AskInfo {
     pub pick: Option<String>,
 }
 
+/// An ask as `recto asks` prints it for several groups at once: the group it
+/// came from, as the caller named it, beside the ask's own fields.
+#[derive(serde::Serialize)]
+pub(crate) struct GroupAsk {
+    pub group: String,
+    #[serde(flatten)]
+    pub ask: AskInfo,
+}
+
 /// Every ask and to-do in a group's briefing and docs, briefing first, each
 /// numbered and marked the way its page numbers and marks it.
 pub(crate) fn group_asks(store: &state::Store) -> Vec<AskInfo> {

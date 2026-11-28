@@ -104,10 +104,13 @@ pub(crate) enum ClientCommand {
     /// Print every ask and to-do in a group's briefing and docs as JSON,
     /// each with the page it's on, its id, and the mark an answer to it is
     /// recorded against. For Rig, which records answers given outside the
-    /// window. DIR defaults to `$RIG_BASEDIR`.
+    /// window and lists open asks on its board. Repeat `--group` to read
+    /// several groups in one call; each ask names its group, and a group that
+    /// can't be read is listed under `errors` rather than failing the rest.
+    /// DIR defaults to `$RIG_BASEDIR`.
     Asks {
         #[arg(long, value_name = "DIR")]
-        group: Option<std::path::PathBuf>,
+        group: Vec<std::path::PathBuf>,
     },
     /// Bring the tour into view, optionally scrolled to a numbered SECTION.
     /// Sections are numbered from 1, matching the outline rail's badges.
@@ -257,18 +260,34 @@ fn read_body(body: &Option<String>, what: &str) -> Result<String> {
     Ok(buffer)
 }
 
-/// Print a group's asks as one JSON document. A group with no state yet has
-/// none, which is an answer rather than an error.
-fn print_asks(dir: &Path) -> i32 {
-    let result = (|| -> Result<String> {
-        let dir = dir
-            .canonicalize()
-            .map_err(|e| anyhow!("--group {}: {e}", dir.display()))?;
-        let store = state::Store::load(&dir, None)?;
-        let asks = crate::serve::group_asks(&store);
-        Ok(serde_json::to_string(&serde_json::json!({ "asks": asks }))?)
-    })();
-    match result {
+/// Print groups' asks as one JSON document, each ask naming the group it
+/// came from as given. A group with no state yet has no asks, which is an
+/// answer; a group that can't be read is an error listed beside the rest, so
+/// one bad directory doesn't hide every other group's asks.
+fn print_asks(dirs: &[std::path::PathBuf]) -> i32 {
+    let mut asks = Vec::new();
+    let mut errors = Vec::new();
+    for dir in dirs {
+        let group = dir.display().to_string();
+        let read = (|| -> Result<Vec<crate::serve::AskInfo>> {
+            let canonical = dir.canonicalize().map_err(|e| anyhow!("{e}"))?;
+            Ok(crate::serve::group_asks(&state::Store::load(
+                &canonical, None,
+            )?))
+        })();
+        match read {
+            Ok(found) => asks.extend(found.into_iter().map(|a| crate::serve::GroupAsk {
+                group: group.clone(),
+                ask: a,
+            })),
+            Err(e) => errors.push(serde_json::json!({ "group": group, "error": format!("{e:#}") })),
+        }
+    }
+    let mut doc = serde_json::json!({ "asks": asks });
+    if !errors.is_empty() {
+        doc["errors"] = serde_json::Value::Array(errors);
+    }
+    match serde_json::to_string(&doc) {
         Ok(json) => {
             println!("{json}");
             0
@@ -464,10 +483,15 @@ pub(crate) fn run_client(command: ClientCommand) -> i32 {
         return print_stamp(spec, at.as_deref());
     }
     if let ClientCommand::Asks { group } = &command {
-        let Some(dir) = group_dir(group, "page") else {
-            return 2;
+        let dirs = if group.is_empty() {
+            match group_dir(&None, "page") {
+                Some(dir) => vec![dir],
+                None => return 2,
+            }
+        } else {
+            group.clone()
         };
-        return print_asks(&dir);
+        return print_asks(&dirs);
     }
     if let ClientCommand::Doc { name, body, group } = &command {
         let valid = !name.is_empty()
