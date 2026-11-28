@@ -101,6 +101,14 @@ pub(crate) enum ClientCommand {
         #[arg(long, value_name = "DIR")]
         group: Option<std::path::PathBuf>,
     },
+    /// Print every ask and to-do in a group's briefing and docs as JSON,
+    /// each with the page it's on, its id, and the mark an answer to it is
+    /// recorded against. For Rig, which records answers given outside the
+    /// window. DIR defaults to `$RIG_BASEDIR`.
+    Asks {
+        #[arg(long, value_name = "DIR")]
+        group: Option<std::path::PathBuf>,
+    },
     /// Bring the tour into view, optionally scrolled to a numbered SECTION.
     /// Sections are numbered from 1, matching the outline rail's badges.
     TourFocus { section: Option<usize> },
@@ -247,6 +255,29 @@ fn read_body(body: &Option<String>, what: &str) -> Result<String> {
     let mut buffer = String::new();
     stdin.read_to_string(&mut buffer)?;
     Ok(buffer)
+}
+
+/// Print a group's asks as one JSON document. A group with no state yet has
+/// none, which is an answer rather than an error.
+fn print_asks(dir: &Path) -> i32 {
+    let result = (|| -> Result<String> {
+        let dir = dir
+            .canonicalize()
+            .map_err(|e| anyhow!("--group {}: {e}", dir.display()))?;
+        let store = state::Store::load(&dir, None)?;
+        let asks = crate::serve::group_asks(&store);
+        Ok(serde_json::to_string(&serde_json::json!({ "asks": asks }))?)
+    })();
+    match result {
+        Ok(json) => {
+            println!("{json}");
+            0
+        }
+        Err(error) => {
+            eprintln!("recto: {error:#}");
+            2
+        }
+    }
 }
 
 /// Save one of a group's documents: "brief", "tour", or any other name.
@@ -431,6 +462,12 @@ pub(crate) fn run_client(command: ClientCommand) -> i32 {
     }
     if let ClientCommand::Stamp { spec, at } = &command {
         return print_stamp(spec, at.as_deref());
+    }
+    if let ClientCommand::Asks { group } = &command {
+        let Some(dir) = group_dir(group, "page") else {
+            return 2;
+        };
+        return print_asks(&dir);
     }
     if let ClientCommand::Doc { name, body, group } = &command {
         let valid = !name.is_empty()
@@ -729,6 +766,7 @@ fn build_request(command: &ClientCommand) -> Result<link::Request> {
         | ClientCommand::Serve { .. }
         | ClientCommand::Stamp { .. }
         | ClientCommand::Brief { .. }
+        | ClientCommand::Asks { .. }
         | ClientCommand::Doc { .. } => {
             Err(anyhow!("this command does not use the workspace socket"))
         }

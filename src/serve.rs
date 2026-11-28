@@ -3069,14 +3069,10 @@ fn render_doc(
 /// Quote `spec`'s lines from `files`, the diff of the repo at `index`.
 /// `caption` is how the tour wrote the spec, which a group tour prefixes with
 /// the repo's directory.
-/// A question the person answers in place, or an action of theirs they mark
-/// done. For a question, lines starting `- ` are choices, a line starting
-/// `pick:` is the agent's own pick and why, and the rest is the question; an
-/// action's only choice is "done". The page sends the answer as a comment
-/// anchored to the block's id, so answering is the same gesture as
-/// commenting, and either kind keeps the briefing open until it's settled.
-/// Once answered it stays where it was asked, as the record of the decision.
-fn ask_html(kind: Need, id: &str, text: &str, mark: Option<&str>, rig: Option<&str>) -> String {
+/// An ask's text split the way its card shows it: the question, the `- `
+/// choices, and the agent's `pick:` line. A to-do keeps every line as its
+/// text.
+fn ask_parts(kind: Need, text: &str) -> (String, Vec<&str>, Option<&str>) {
     let mut question = Vec::new();
     let mut choices = Vec::new();
     let mut pick: Option<&str> = None;
@@ -3090,6 +3086,61 @@ fn ask_html(kind: Need, id: &str, text: &str, mark: Option<&str>, rig: Option<&s
             },
         }
     }
+    (question.join("\n"), choices, pick)
+}
+
+/// One ask or to-do in a group's pages, as `recto asks` prints it for a
+/// caller outside Recto. The mark is what an answer is recorded against, so a
+/// reworded ask is a new question there too.
+#[derive(serde::Serialize)]
+pub(crate) struct AskInfo {
+    pub doc: String,
+    pub id: String,
+    pub kind: &'static str,
+    pub mark: Option<String>,
+    pub question: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pick: Option<String>,
+}
+
+/// Every ask and to-do in a group's briefing and docs, briefing first, each
+/// numbered and marked the way its page numbers and marks it.
+pub(crate) fn group_asks(store: &state::Store) -> Vec<AskInfo> {
+    let mut pages = vec![(
+        "brief".to_string(),
+        store.brief().unwrap_or_default().to_string(),
+    )];
+    pages.extend(store.docs().into_iter().map(|d| (d.name, d.body)));
+    let mut out = Vec::new();
+    for (doc, body) in pages {
+        let marks = store.doc_marks(&doc, &body);
+        for (n, (kind, id, text)) in brief_asks(&body).into_iter().enumerate() {
+            let (question, choices, pick) = ask_parts(kind, &text);
+            out.push(AskInfo {
+                doc: doc.clone(),
+                id,
+                kind: if kind == Need::Ask { "ask" } else { "do" },
+                mark: marks.ask(n).map(str::to_string),
+                question: question.trim().to_string(),
+                choices: choices.into_iter().map(str::to_string).collect(),
+                pick: pick.filter(|p| !p.is_empty()).map(str::to_string),
+            });
+        }
+    }
+    out
+}
+
+/// A question the person answers in place, or an action of theirs they mark
+/// done. For a question, lines starting `- ` are choices, a line starting
+/// `pick:` is the agent's own pick and why, and the rest is the question; an
+/// action's only choice is "done". The page sends the answer as a comment
+/// anchored to the block's id, so answering is the same gesture as
+/// commenting, and either kind keeps the briefing open until it's settled.
+/// Once answered it stays where it was asked, as the record of the decision.
+fn ask_html(kind: Need, id: &str, text: &str, mark: Option<&str>, rig: Option<&str>) -> String {
+    let (question, mut choices, pick) = ask_parts(kind, text);
     // The choice the pick names, when it opens with one: the longest that
     // fits, so "ship it" beats "ship".
     let picked = pick.and_then(|p| {
@@ -3107,7 +3158,6 @@ fn ask_html(kind: Need, id: &str, text: &str, mark: Option<&str>, rig: Option<&s
     if kind == Need::Do {
         choices = vec!["done"];
     }
-    let question = question.join("\n");
     let mut out = format!(
         "<div class=\"ask{}\" data-ask=\"{}\"",
         if kind == Need::Do { " do" } else { "" },
@@ -4003,6 +4053,51 @@ mod tests {
             card.contains("data-ask=\"q1\" data-rig=\"other-rig\""),
             "{card}"
         );
+    }
+
+    // Rig records answers given outside the window against the same mark the
+    // page uses, so `recto asks` reports each ask split the way its card is.
+    #[test]
+    fn group_asks_report_each_ask_with_its_page_and_mark() {
+        let root = std::env::temp_dir().join(format!(
+            "recto-group-asks-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let workspace = root.join("group");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let mut store = state::Store::load_at(&root.join("state"), &workspace, None).unwrap();
+        store.set_brief(Some(
+            "## Needs you\n\n```ask push\nPush both?\n- go\n- hold\npick: go, they're tested\n```\n",
+        ));
+        store.set_doc(
+            "plan",
+            Some("```do\nRestart the daemon\n- not a choice\n```\n"),
+        );
+        let asks = group_asks(&store);
+        assert_eq!(asks.len(), 2);
+        let (push, todo) = (&asks[0], &asks[1]);
+        assert_eq!(
+            (push.doc.as_str(), push.id.as_str(), push.kind),
+            ("brief", "push", "ask")
+        );
+        assert_eq!(push.question, "Push both?");
+        assert_eq!(push.choices, ["go", "hold"]);
+        assert_eq!(push.pick.as_deref(), Some("go, they're tested"));
+        let brief = store.brief().unwrap().to_string();
+        assert_eq!(
+            push.mark.as_deref(),
+            store.doc_marks("brief", &brief).ask(0)
+        );
+        assert!(push.mark.is_some());
+        assert_eq!(
+            (todo.doc.as_str(), todo.id.as_str(), todo.kind),
+            ("plan", "do1", "do")
+        );
+        assert_eq!(todo.question, "Restart the daemon\n- not a choice");
+        assert!(todo.choices.is_empty() && todo.pick.is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

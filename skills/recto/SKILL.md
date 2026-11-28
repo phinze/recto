@@ -115,6 +115,15 @@ later, and it shows up as a fresh question even if you reuse the ID. Comments
 on a section heading work the same way, staying tied to that version of the
 section's text.
 
+Paul may answer an ask in your pane instead of the window. Record it before
+acting on it: `rig answer ID "<his words>"`. The ask then shows as decided
+on every page, marked as answered in the pane, and you don't ack it, since
+you're the one acting. The first answer settles an ask wherever it's given:
+if he already answered in the window, or another rig relayed his answer,
+`rig answer` refuses and says what settled it. Go with that answer, and tell
+him if the two differ. `recto asks` lists a rig's asks as JSON, which is
+what rig reads to find the one you named.
+
 When what needs him is an action rather than a decision (click Install on
 the Mac, try the dev window, review the next stacked PR), write a `do ID`
 block instead:
@@ -150,9 +159,8 @@ answered asks still go when you rewrite it.
 The chief of staff's window gathers every rig's asks, from its briefing
 and its docs, at the top of its own briefing, under a link to the rig that
 asked. Paul can answer them there; the answer reaches you the same way, and
-once you `rig ack` it done the ask leaves cos's page. So an ask settled
-outside the window (answered in the terminal, say) keeps asking him from
-cos's page: rewrite the briefing or doc to drop it. Link another rig with
+once you `rig ack` it done the ask leaves cos's page. An ask answered in
+your pane leaves it as soon as you record it with `rig answer`. Link another rig with
 `[label](rig:SLUG)`, its basedir name; clicking it puts that rig on screen
 in Rex, and the window follows.
 

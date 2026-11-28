@@ -915,6 +915,18 @@
     decorate();
   }
 
+  // Where an answer was given, as rig recorded it. An answer from the window
+  // says nothing extra; one given in the rig's pane or relayed by another
+  // rig says so, since that's the answer this page didn't see happen.
+  function viaWords(c) {
+    const at = c.at ? new Date(c.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+    const when = at ? ' at ' + at : '';
+    if (c.via === 'pane') return 'in the pane' + when;
+    if (c.via === 'relay') return 'relayed by ' + (c.from || 'another rig') + when;
+    if (c.via === 'cos-page') return 'from the chief of staff page' + when;
+    return '';
+  }
+
   function decorate() {
     for (const el of content.querySelectorAll('.has-comment')) { el.classList.remove('has-comment'); delete el.dataset.cstate; }
     for (const el of content.querySelectorAll('.c-badge')) el.remove();
@@ -972,9 +984,10 @@
       if (c) card.dataset.cstate = c.state; else delete card.dataset.cstate;
       if (c && drafts[askKey(card)]) { delete drafts[askKey(card)]; saveDrafts(); }
       if (c) {
-        slot.innerHTML = '<div class=ask-given></div><span class=c-badge></span>';
+        slot.innerHTML = '<div class=ask-given></div><span class=c-badge></span><span class=ask-via></span>';
         // The answer as he gave it, without the label the agent reads it by.
         slot.querySelector('.ask-given').textContent = c.body.replace(/^Choice: /, '');
+        slot.querySelector('.ask-via').textContent = viaWords(c);
         const b = slot.querySelector('.c-badge');
         b.dataset.cstate = c.state;
         b.textContent = stateWords[c.state] || c.state;

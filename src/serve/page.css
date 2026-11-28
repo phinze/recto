@@ -229,6 +229,8 @@ article.brief h2:first-of-type { margin-top: 12px; }
 .ask.answered :is(.ask-pick, .ask-kind) { display: none; }
 .ask.answered .ask-answer::before { content: "Decided"; display: block; font: 600 var(--t-sm) var(--sans); color: var(--green); margin: 14px 0 2px; }
 .ask.do.answered .ask-answer::before { content: "Done"; }
+.ask-via { display: block; margin-top: 2px; font-size: var(--t-sm); color: var(--subtext); }
+.ask-via:empty { display: none; }
 .ask.answered .ask-given { color: var(--text); font-weight: 600; font-size: var(--t-body); }
 /* An action that's the person's to take, not a question: it keeps the
    briefing open the same way, and its one button marks it done. */
