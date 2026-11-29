@@ -689,8 +689,9 @@
 
   // rig names another rig the comment is for (an answer to an ask gathered
   // from it); absent, it's for the rig this page shows.
-  function send(anchor, quote, body, now, rig) {
-    window.parent.postMessage({ comment: { anchor, quote, body, send: now, rig } }, location.origin);
+  // sendAsks asks the frame to send this rig's held answers along with it.
+  function send(anchor, quote, body, now, rig, sendAsks) {
+    window.parent.postMessage({ comment: { anchor, quote, body, send: now, rig }, sendAsks }, location.origin);
   }
 
   function hidePill() { pill.classList.remove('shown'); }
@@ -846,10 +847,24 @@
       const text = card.querySelector('.ask-answer textarea').value.trim();
       if (!picked && !text) return card.querySelector('.ask-answer textarea').focus();
       const body = [picked ? 'Choice: ' + picked.dataset.choice : '', text].filter(Boolean).join('\n');
-      // An answer for another rig is held in that rig's log, under its
-      // heading here, until its rig's answers go out together.
+      // Every answer is held until the page's answers go out together: for
+      // another rig, under its heading here; for this one, by the last open
+      // ask's button or the answers bar.
       const rig = card.dataset.rig;
-      send(askAnchor(card), card.querySelector('.ask-q').textContent.trim(), body, rig ? false : act.dataset.act === 'send', rig);
+      send(askAnchor(card), card.querySelector('.ask-q').textContent.trim(), body, false, rig, !rig && act.dataset.act === 'send');
+      return;
+    }
+    // Take a held answer back: its words go back in the box to change.
+    const change = e.target.closest('.ask-answer button[data-change]');
+    if (change) {
+      const card = change.closest('.ask');
+      const c = comments.find((x) => x.id === change.dataset.change);
+      if (c) {
+        const m = c.body.match(/^Choice: (.*)\n?([\s\S]*)$/);
+        drafts[askKey(card)] = { text: m ? m[2] : c.body, choice: m ? m[1] : '', at: Date.now() };
+        saveDrafts();
+        window.parent.postMessage({ discard: c.id }, location.origin);
+      }
       return;
     }
     const batch = e.target.closest('.peer-send');
@@ -869,6 +884,22 @@
   content.addEventListener('input', (e) => {
     const card = e.target.closest('.ask-answer textarea') && e.target.closest('.ask');
     if (card) saveDraft(card);
+  });
+  // ⌘↩ in an answer box does what its button says.
+  content.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || !e.target.closest('.ask-answer textarea')) return;
+    e.preventDefault();
+    e.target.closest('.ask').querySelector('.ask-answer button[data-act]')?.click();
+  });
+
+  // The answers bar: this rig's held answers, and a button to send them
+  // without answering the rest.
+  const answersBar = document.createElement('div');
+  answersBar.id = 'answers-bar';
+  answersBar.innerHTML = '<span></span><button type=button class=c-hold></button>';
+  if (framed) document.body.append(answersBar);
+  answersBar.querySelector('button').addEventListener('click', () => {
+    window.parent.postMessage({ sendAsks: true }, location.origin);
   });
 
   // Where each comment stands, marked on the page: a dot in the gutter of a
@@ -1004,17 +1035,45 @@
         const b = slot.querySelector('.c-badge');
         b.dataset.cstate = c.state;
         b.textContent = stateWords[c.state] || c.state;
+        // A held answer isn't the decision yet, so it can still be taken back.
+        if (!card.dataset.rig && framed && (c.state === 'held' || c.state === 'failed')) {
+          b.remove();
+          const ch = document.createElement('button');
+          ch.type = 'button';
+          ch.className = 'ask-change';
+          ch.dataset.change = c.id;
+          ch.textContent = 'change';
+          slot.querySelector('.ask-given').after(ch);
+        }
       } else if (!slot.querySelector('textarea') && framed) {
+        // The button's words are set below, once every card is known.
         slot.innerHTML = '<textarea rows=2 placeholder="answer…"></textarea>'
-          + (card.dataset.rig
-            ? '<div class=c-actions><button type=button data-act=hold class=c-hold>answer</button></div>'
-            : '<div class=c-actions><button type=button data-act=send>send now</button><button type=button data-act=hold class=c-hold>hold answer</button></div>');
+          + '<div class=c-actions><button type=button data-act=hold class=c-hold>answer</button></div>';
         const d = drafts[askKey(card)];
         if (d) {
           slot.querySelector('textarea').value = d.text || '';
           for (const b of card.querySelectorAll('.ask-choices button')) b.classList.toggle('picked', !!d.choice && b.dataset.choice === d.choice);
         }
       }
+    }
+    // This rig's answers go out together. Each card's button holds its
+    // answer while other asks are open, and on the last open one sends them
+    // all, saying how many. The bar sends what's held without the rest.
+    if (framed) {
+      const own = [...content.querySelectorAll('.ask:not([data-rig])')];
+      const open = own.filter((card) => !answerOf(card));
+      const ready = own.map(answerOf).filter((c) => c && (c.state === 'held' || c.state === 'failed'));
+      for (const card of open) {
+        const btn = card.querySelector('.ask-answer button[data-act]');
+        if (!btn) continue;
+        const last = open.length === 1;
+        btn.dataset.act = last ? 'send' : 'hold';
+        btn.textContent = !last ? 'answer' : ready.length ? 'send ' + (ready.length + 1) + ' answers' : 'send';
+      }
+      answersBar.classList.toggle('shown', ready.length > 0);
+      answersBar.querySelector('span').textContent = ready.length + (ready.length === 1 ? ' answer ready' : ' answers ready')
+        + (open.length ? ' · ' + open.length + ' still open' : '');
+      answersBar.querySelector('button').textContent = 'send ' + ready.length;
     }
     // Each rig's held answers go out as one message: by its button, or on
     // their own once every ask that rig has open is answered.
