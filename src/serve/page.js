@@ -599,7 +599,9 @@
     let node = range.commonAncestorContainer;
     if (node.nodeType !== 1) node = node.parentElement;
     const section = node.closest('section.repo');
-    const repo = section ? section.dataset.repo : '';
+    // A repo's tour is a page of its own, outside the repo's section, so the
+    // page names the repo itself.
+    const repo = section ? section.dataset.repo : node.closest('section.doc[data-repo]')?.dataset.repo || '';
     // A review draft is the agent's words about some lines, so a comment on
     // it is about the draft, not the lines under it.
     // In a stack of PRs each has its own review, so the anchor names the PR:

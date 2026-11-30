@@ -563,7 +563,7 @@ fn fragment(req: &Request) -> String {
     });
     let mut out = String::new();
     let mut budget = share;
-    let mut docs: Vec<(String, String)> = Vec::new();
+    let mut docs: Vec<Page> = Vec::new();
     let gathered = gather_asks(&req.peers);
     if let Some(group) = &req.group {
         group_docs(
@@ -577,6 +577,7 @@ fn fragment(req: &Request) -> String {
     } else if !gathered.is_empty() {
         brief_with(&gathered, "", &mut out);
     }
+    repo_tours(roots, &rendered, &mut docs);
     if roots.is_empty() && docs.is_empty() && out.is_empty() {
         out.push_str("<p class=empty>Nothing here yet. This group has no repositories, and no briefing or docs have been written for it (<code>recto brief</code>, <code>recto doc NAME</code>).</p>");
     }
@@ -585,27 +586,27 @@ fn fragment(req: &Request) -> String {
     if tabbed {
         // Docs and repos read as tabs, one shown at a time. The page picks
         // which; the server only suggests a default: the group's tour, else
-        // a repo with its own tour, else one with changes, else the first.
-        let default = if docs.iter().any(|(name, _)| name == "tour") {
-            "doc-tour".to_string()
+        // a repo's tour, else a repo with changes, else the first page.
+        let default = if let Some(tour) = docs.iter().find(|d| d.tour) {
+            tour.id.clone()
         } else if rendered.is_empty() {
-            format!("doc-{}", docs[0].0)
+            docs[0].id.clone()
         } else {
-            let i = rendered
-                .iter()
-                .position(|(_, s)| s.tour)
-                .or_else(|| rendered.iter().position(|(_, s)| s.files > 0))
-                .unwrap_or(0);
+            let i = rendered.iter().position(|(_, s)| s.files > 0).unwrap_or(0);
             format!("repo-{i}")
         };
         out.push_str("<div class=tabbed><nav class=tabs>");
-        for (name, _) in &docs {
-            let id = format!("doc-{name}");
+        for doc in &docs {
             let _ = write!(
                 out,
-                "<button type=button class=doc-tab data-tab=\"{id}\"{}>{}</button>",
-                if id == default { " data-default" } else { "" },
-                esc(&doc_title(name)),
+                "<button type=button class=doc-tab data-tab=\"{}\"{}>{}</button>",
+                doc.id,
+                if doc.id == default {
+                    " data-default"
+                } else {
+                    ""
+                },
+                esc(&doc.title),
             );
         }
         for (i, (root, (_, sum))) in roots.iter().zip(&rendered).enumerate() {
@@ -644,10 +645,11 @@ fn fragment(req: &Request) -> String {
         }
         out.push_str("</nav>");
     }
-    for (name, html) in &docs {
+    for doc in &docs {
         let _ = write!(
             out,
-            "<section class=doc id=\"doc-{name}\" data-doc=\"{name}\">{html}</section>"
+            "<section class=doc id=\"{}\" {}>{}</section>",
+            doc.id, doc.attr, doc.html
         );
     }
     for (html, _) in &rendered {
@@ -658,6 +660,50 @@ fn fragment(req: &Request) -> String {
     }
     let _ = write!(out, "<footer>rendered {}</footer>", chrono_now());
     out
+}
+
+/// A page among the pages: the group's docs, then each repo's tour.
+struct Page {
+    /// Its element id, which is also its tab's.
+    id: String,
+    title: String,
+    /// What a comment on it is about: `data-doc` for a group doc, `data-repo`
+    /// for a repo's tour, since that tour lives outside the repo's section.
+    attr: String,
+    html: String,
+    tour: bool,
+}
+
+/// Each repo's tour as a page, after the group's tour and ahead of its other
+/// docs, so the tours read first. A tour alone on the page is just "Tour";
+/// beside others, each is named for its repo.
+fn repo_tours(roots: &[String], rendered: &[(String, Summary)], docs: &mut Vec<Page>) {
+    let tours: Vec<(usize, &str)> = rendered
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (_, s))| Some((i, s.tour_html.as_deref()?)))
+        .collect();
+    let group_tour = docs.iter().any(|d| d.tour);
+    let alone = !group_tour && tours.len() == 1;
+    let at = usize::from(group_tour);
+    for (n, (i, html)) in tours.into_iter().enumerate() {
+        let repo = roots
+            .get(i)
+            .map(|r| repo_name(Path::new(r)))
+            .unwrap_or_default();
+        let page = Page {
+            id: format!("doc-tour_{i}"),
+            title: if alone {
+                "Tour".to_string()
+            } else {
+                format!("{repo} tour")
+            },
+            attr: format!("data-repo=\"{}\"", esc(&repo)),
+            html: html.to_string(),
+            tour: true,
+        };
+        docs.insert(at + n, page);
+    }
 }
 
 /// A doc's name as its tab reads.
@@ -683,7 +729,7 @@ fn group_docs(
     rendered: &[(String, Summary)],
     budget: &mut usize,
     out: &mut String,
-    docs: &mut Vec<(String, String)>,
+    docs: &mut Vec<Page>,
 ) {
     let group = match group.canonicalize() {
         Ok(g) => g,
@@ -736,7 +782,13 @@ fn group_docs(
         let class = if doc.name == "tour" { "tour" } else { "doc" };
         let marks = store.doc_marks(&doc.name, &doc.body);
         render_group_doc(&ctx, class, &doc.name, &doc.body, &marks, budget, &mut html);
-        docs.push((doc.name, html));
+        docs.push(Page {
+            id: format!("doc-{}", doc.name),
+            title: doc_title(&doc.name),
+            attr: format!("data-doc=\"{}\"", doc.name),
+            tour: doc.name == "tour",
+            html,
+        });
     }
 }
 
@@ -966,6 +1018,9 @@ struct Summary {
     added: u32,
     removed: u32,
     tour: bool,
+    /// The repo's tour, rendered: a page of its own beside the briefing
+    /// rather than part of the repo's code.
+    tour_html: Option<String>,
     error: bool,
     /// The attached PRs' own pages, as `(id, tab label)`, and their HTML,
     /// which follows the repo's section on the page.
@@ -1377,18 +1432,19 @@ fn render_workspace(
     }
 
     let tour = tour.filter(|t| !t.trim().is_empty());
-    if let Some(tour) = tour.as_deref() {
+    let tour_html = tour.as_deref().map(|tour| {
         let marks = store
             .as_ref()
             .map(|s| s.doc_marks("tour", tour))
             .unwrap_or_default();
+        let mut html = String::new();
         render_tour(
             &format!("t{index}"),
-            "Tour",
+            &format!("{} tour", repo_name(&root)),
             tour,
             &marks,
             &mut budget,
-            out,
+            &mut html,
             &mut |spec, budget, html| match quoted.get(spec.trim()) {
                 Some(crate::anchor::Quoted::Outdated) => outdated_quote(spec, html),
                 Some(crate::anchor::Quoted::At(now)) => {
@@ -1399,7 +1455,8 @@ fn render_workspace(
                 }
             },
         );
-    }
+        html
+    });
     if let Some((pr, review)) = &layer_review {
         let _ = write!(
             out,
@@ -1477,6 +1534,7 @@ fn render_workspace(
         added,
         removed,
         tour: tour.is_some(),
+        tour_html,
         error: false,
         prs: pr_tabs,
         pr_html,
@@ -3786,6 +3844,41 @@ mod tests {
         assert!(out.contains("href=\"#t0-1\""), "{out}");
         assert!(out.contains("id=\"t0-2\""), "{out}");
         assert!(out.contains("new();"), "{out}");
+    }
+
+    #[test]
+    fn a_repo_tour_is_a_page_named_for_its_repo_beside_others() {
+        let toured = |html: Option<&str>| {
+            (
+                String::new(),
+                Summary {
+                    tour_html: html.map(str::to_string),
+                    ..Summary::default()
+                },
+            )
+        };
+        let doc = |name: &str| Page {
+            id: format!("doc-{name}"),
+            title: doc_title(name),
+            attr: String::new(),
+            html: String::new(),
+            tour: name == "tour",
+        };
+        let roots = vec!["/w/rig/alpha".to_string(), "/w/rig/beta".to_string()];
+        let titles = |docs: &[Page]| docs.iter().map(|d| d.title.clone()).collect::<Vec<_>>();
+
+        // Alone on the page, it's just the tour.
+        let mut docs = vec![doc("plan")];
+        repo_tours(&roots, &[toured(None), toured(Some("b"))], &mut docs);
+        assert_eq!(titles(&docs), ["Tour", "Plan"]);
+        assert_eq!(docs[0].id, "doc-tour_1");
+        assert_eq!(docs[0].attr, "data-repo=\"beta\"");
+
+        // Beside the group's tour or another repo's, each is named for its
+        // repo, after the group tour and ahead of the other docs.
+        let mut docs = vec![doc("tour"), doc("plan")];
+        repo_tours(&roots, &[toured(Some("a")), toured(Some("b"))], &mut docs);
+        assert_eq!(titles(&docs), ["Tour", "alpha tour", "beta tour", "Plan"]);
     }
 
     #[test]

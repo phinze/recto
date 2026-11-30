@@ -40,9 +40,11 @@ reads:
     recto clear
 
 The window lists everything in a rail down the right. Pages come first:
-the briefing as the Overview, then the group tour (the doc named `tour`),
-then each `recto doc NAME` in the order first written, a plan or a PR body,
-say. The pages read as one scroll, Overview on top, so a doc sits right
+the briefing as the Overview, then the tours, then each `recto doc NAME` in
+the order first written, a plan or a PR body,
+say. The tours are the group tour (the doc named `tour`) and then each
+repo's own tour, in repo order. A tour alone on the page reads as "Tour";
+beside others, a repo's reads as "REPO tour". The pages read as one scroll, Overview on top, so a doc sits right
 under the briefing and gets read after it. Each repo's code is a place of
 its own below them in the rail. Quotes in a doc jump into the repo's code,
 as in a tour. Rewrite a doc to update it; an empty body removes it.
@@ -394,8 +396,8 @@ per repo:
 
 DIR is the directory holding the repos (a rig's basedir), and each quote's
 path starts with its repo's directory under DIR. The web view (`recto serve`,
-behind `rig serve`) shows a group tour among the pages, and a quote opens
-that repo's code at the span. It doesn't go through a viewer, so call `recto`
+behind `rig serve`) shows a group tour among the pages, as it does each
+repo's tour, and a quote opens that repo's code at the span. It doesn't go through a viewer, so call `recto`
 directly here rather than `rig recto`, and no TUI needs to be running. The TUI
 shows only per-repo tours.
 
@@ -430,7 +432,10 @@ layer alone.
 
 The rule for which to write: in a multi-repo rig whose change spans repos,
 write one group tour. In a single-repo rig, or when the story really is one
-repo's, write that repo's tour. Don't write both for the same story.
+repo's, write that repo's tour. Either kind shows as a page in the window,
+so pick by the story, not by where it will appear. A repo's tour also shows
+in that repo's terminal Recto, and a group tour doesn't. Don't write both for
+the same story.
 
 ### What to actually write
 
